@@ -16,7 +16,8 @@ RP_UUID = 'ec88c1a7-7606-4324-a11d-182e81c06a29'
 BP_MODULE = '76745b77-d288-4a8c-956b-319775ff9640'
 RP_MODULE = '7f743eb9-fc27-4669-8bc2-56095394581c'
 PACK_NAME = 'kartexmine_player_heads'
-PACK_ASSET_REVISION = 11
+PACK_ASSET_REVISION = 13
+HEAD_TURN = 'kartexheads:turn'
 LIVE_HEAD = 'kartexheads:live_head'
 MAX_SKINS = 512
 MAX_HEADS = 8192
@@ -212,7 +213,7 @@ def geometry_document(width, height):
         faces['down'] = {'uv': [(24 + offset) * scale, 8 * scale],
                          'uv_size': [-8 * scale, -8 * scale]}
         return faces
-    return {'format_version': '1.21.130', 'minecraft:geometry': [{
+    document = {'format_version': '1.21.130', 'minecraft:geometry': [{
         'description': {'identifier': f'geometry.kartexheads.head_{width}_{height}',
                         'texture_width': width, 'texture_height': height,
                         'visible_bounds_width': 2, 'visible_bounds_height': 2, 'visible_bounds_offset': [0, .5, 0]},
@@ -225,6 +226,14 @@ def geometry_document(width, height):
             {'name': 'hat', 'parent': 'head', 'pivot': [0, 4, 0], 'cubes': [
                 {'origin': [-4, 0, -4], 'size': [8, 8, 8], 'inflate': .5, 'uv': uv(32)}]},
         ]}]}
+    from copy import deepcopy
+    geometry = document['minecraft:geometry']
+    for step in range(1, 4):
+        angled = deepcopy(geometry[0])
+        angled['description']['identifier'] += f'_turn_{step}'
+        angled['bones'][0]['rotation'] = [0, 22.5 * step, 0]
+        geometry.append(angled)
+    return document
 
 
 def block_document(key, width, height):
@@ -250,10 +259,18 @@ def block_document(key, width, height):
     for facing, angle in angles.items():
         for face, translation in translations.items():
             rotation = angles[face] if face in angles else (angle + 180) % 360
-            permutations.append({'condition': f"query.block_state('minecraft:cardinal_direction') == '{facing}' && query.block_state('minecraft:block_face') == '{face}'",
-                                 'components': {'minecraft:transformation': {'rotation': [0, rotation, 0], 'translation': translation}}})
+            condition = f"query.block_state('minecraft:cardinal_direction') == '{facing}' && query.block_state('minecraft:block_face') == '{face}'"
+            for step in range(4 if face in ('up', 'down') else 1):
+                overrides = {'minecraft:transformation': {'rotation': [0, rotation, 0], 'translation': translation}}
+                part = condition
+                if face in ('up', 'down'):
+                    part += f" && query.block_state('{HEAD_TURN}') == {step}"
+                if step:
+                    overrides['minecraft:geometry'] = {'identifier': f'geometry.kartexheads.head_{width}_{height}_turn_{step}'}
+                permutations.append({'condition': part, 'components': overrides})
     return {'format_version': '1.21.100', 'minecraft:block': {
         'description': {'identifier': custom_type(key),
+                        'states': {HEAD_TURN: [0, 1, 2, 3]},
                         'traits': {'minecraft:placement_direction': {'enabled_states': ['minecraft:cardinal_direction']},
                                    'minecraft:placement_position': {'enabled_states': ['minecraft:block_face']}}},
         'components': components, 'permutations': permutations}}
