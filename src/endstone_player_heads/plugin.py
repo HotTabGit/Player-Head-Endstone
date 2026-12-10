@@ -23,7 +23,7 @@ from .config import ConfigError, Settings, load_settings
 from .live_skin import BLOCK_ACTOR_DATA, PLAYER_LIST, PLAYER_SKIN, PROTOCOL, LiveSkins, skull_rotation, wire_uuid
 from .model import NBT_KEY, HeadData, make_head_data, make_head_tag, read_head_nbt, head_display_name, head_lore, should_drop
 from .store import MAX_RECORDS, HeadStoreError, NbtHeadStore
-from .skins import LIVE_HEAD, SkinCatalogue, SkinJsonError, custom_type, is_custom_type, capture_failure, write_atomic, json_bytes
+from .skins import HEAD_TURN, LIVE_HEAD, SkinCatalogue, SkinJsonError, custom_type, is_custom_type, capture_failure, write_atomic, json_bytes
 from .worn_skin import WornSkins
 
 
@@ -51,6 +51,13 @@ def _head_kind(kind):
 def _type_name(value) -> str:
     kind = value.type
     return kind if isinstance(kind, str) else kind.id
+
+
+def _floor_orientation(face, rotation):
+    steps = math.floor(rotation / 22.5 + .5) % 16
+    return {'minecraft:block_face': face,
+            'minecraft:cardinal_direction': ('south', 'west', 'north', 'east')[steps // 4],
+            HEAD_TURN: steps % 4}
 
 
 def _position(block) -> tuple[str, int, int, int]:
@@ -272,9 +279,14 @@ class PlayerHeadsPlugin(Plugin):
         if face is None:
             face = {0: 'down', 1: 'up', 2: 'north', 3: 'south', 4: 'west', 5: 'east'}.get(old_states.get('facing_direction', 1), 'up')
         facing = old_states.get('minecraft:cardinal_direction', {2: 'north', 3: 'south', 4: 'west', 5: 'east'}.get(old_states.get('facing_direction', 1), 'north'))
+        states = {'minecraft:block_face': face, 'minecraft:cardinal_direction': facing}
+        recorded = self._live_skins.rotations.get(_position(block))
+        if face in ('up', 'down') and recorded is not None and recorded[0] == data.head_id:
+            states = _floor_orientation(face, recorded[1])
+        elif face in ('up', 'down') and 'ground_sign_direction' in old_states:
+            states = _floor_orientation(face, old_states['ground_sign_direction'] * 22.5)
         try:
-            block.set_data(self.server.create_block_data(target, {'minecraft:block_face': face,
-                            'minecraft:cardinal_direction': facing}), apply_physics=False)
+            block.set_data(self.server.create_block_data(target, states), apply_physics=False)
             if _type_name(block) != target:
                 raise RuntimeError('skin_block_conversion_rejected')
         except Exception:
@@ -588,6 +600,15 @@ class PlayerHeadsPlugin(Plugin):
                     block = dimension.get_block_at(*position[1:])
                     if data is not None and _head_kind(_type_name(block)):
                         self._store.set(position, data)
+                        if is_custom_type(_type_name(block)):
+                            try:
+                                face = block.data.block_states.get('minecraft:block_face')
+                                if face in ('up', 'down'):
+                                    orientation = _floor_orientation(face, rotation)
+                                    block.set_data(self.server.create_block_data(_type_name(block), orientation),
+                                                   apply_physics=False)
+                            except (RuntimeError, ValueError):
+                                self._warn("не удалось применить угол головы из ресурс-пака")
                         previous = self._live_skins.rotations.get(position)
                         if previous is None or previous[0] != data.head_id:
                             self._live_skins.rotations[position] = (data.head_id, rotation)
